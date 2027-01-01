@@ -33,7 +33,8 @@
   async function key(pin,salt){const base=await crypto.subtle.importKey('raw',new TextEncoder().encode(pin),'PBKDF2',false,['deriveKey']);return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:250000,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])}
   async function encrypt(n,password){const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12)),k=await key(password,salt);const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv},k,new TextEncoder().encode(JSON.stringify(n)));return {id:n.id,book:n.book,title:'🔒 Chroniona notatka',body:'',updated:n.updated,locked:{salt:b64(salt),iv:b64(iv),cipher:b64(new Uint8Array(cipher))}}}
   async function decrypt(n,password){const k=await key(password,un64(n.locked.salt));const bytes=await crypto.subtle.decrypt({name:'AES-GCM',iv:un64(n.locked.iv)},k,un64(n.locked.cipher));return JSON.parse(new TextDecoder().decode(bytes))}
-  const model={extra,defaultPage,textFor,matches,validate,encrypt,decrypt};
+  function latestNoteId(notes,bookId){return notes.filter(n=>n.book===bookId).sort((a,b)=>(b.updated||0)-(a.updated||0))[0]?.id||null}
+  const model={extra,defaultPage,textFor,matches,validate,encrypt,decrypt,latestNoteId};
   if(typeof module!=='undefined'&&module.exports){module.exports=model;return}
   const el=id=>document.getElementById(id);
   const mk=(tag,cls,txt)=>{const a=document.createElement(tag);if(cls)a.className=cls;if(txt!==undefined)a.textContent=txt;return a};
@@ -51,7 +52,7 @@
     if(!el('npMeta'))return;refreshFilters();
     const n=current(),locked=!!n?.locked;
     if(activeId!==n?.id){activeId=n?.id;pageNo=0;undo=[];redo=[];stroke=null;pointer=null}
-    el('npMeta').hidden=!n||locked;el('npAdvanced').hidden=!n||locked;el('npLocked').hidden=!locked;el('body').hidden=locked;el('title').disabled=!n||locked;el('body').disabled=!n||locked;
+    if(el('npEmptyEditor'))el('npEmptyEditor').hidden=!!n;el('npMeta').hidden=!n||locked;el('npAdvanced').hidden=!n||locked;el('npLocked').hidden=!locked;el('title').hidden=!n;el('body').hidden=!n||locked;el('remove').hidden=!n;el('title').disabled=!n||locked;el('body').disabled=!n||locked;
     if(!n||locked){if(watch)watch.disconnect();return}
     const x=extra(n);el('npChapter').value=x.chapter;el('npOCR').value=x.ocr;const tags=el('npTags');tags.replaceChildren();for(const t of x.tags)tags.append(button('#'+t+' ×',()=>{x.tags=x.tags.filter(y=>y!==t);changed(n);render()},'np-tag'));
     el('npLinkTarget').replaceChildren(...data.notes.filter(t=>t.id!==n.id).map(t=>new Option(t.title,t.id)));pageNo=Math.max(0,Math.min(x.pages.length-1,pageNo));renderPaper();renderBlocks();renderMedia(n);
@@ -108,7 +109,7 @@
   async function deleteCurrent(){
     const n=current();if(!n||rec)return;try{
       const draft={...data,notes:data.notes.filter(t=>t.id!==n.id)};
-      localStorage.setItem('notatkipro-v01',JSON.stringify(draft));data=draft;note=null;render();
+      localStorage.setItem('notatkipro-v01',JSON.stringify(draft));data=draft;note=latestNoteId(data.notes,book);render();
       // Remove only audio belonging to the deleted note; leave existing PDF library untouched.
       try{const items=await listAudio(n.id);if(items.length){const db=await dbOpen();await new Promise((ok,no)=>{const tx=db.transaction('audio','readwrite'),os=tx.objectStore('audio');items.forEach(a=>os.delete(a.id));tx.oncomplete=ok;tx.onerror=()=>no(tx.error)})}}catch{report('Notatkę usunięto, ale nie udało się usunąć nagrania z pamięci.')}
     }catch{report('Błąd zapisu – notatka nie została usunięta.')}
